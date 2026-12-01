@@ -13,7 +13,25 @@ CREATE TABLE IF NOT EXISTS users (
   clave         VARCHAR(255)  NOT NULL,            -- hasheada con password_hash()
   nombre        VARCHAR(100)  NOT NULL,
   apellido      VARCHAR(100)  NOT NULL,
+  rol           ENUM('ADMIN','STANDARD') NOT NULL DEFAULT 'STANDARD',
   created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Compatibilidad con instalaciones que ya tienen users pero aún no tienen rol.
+SET @sql_rol = IF(
+  EXISTS (SELECT 1 FROM information_schema.columns
+          WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'rol'),
+  'SELECT 1', 'ALTER TABLE users ADD rol ENUM(''ADMIN'',''STANDARD'') NOT NULL DEFAULT ''STANDARD'''
+);
+PREPARE migrar_rol FROM @sql_rol;
+EXECUTE migrar_rol;
+DEALLOCATE PREPARE migrar_rol;
+
+CREATE TABLE IF NOT EXISTS user_permissions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  permission VARCHAR(50) NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 3. Grupos de artículos (códigos como en tu Excel: 10, 100, 110…)
@@ -110,9 +128,6 @@ CREATE TABLE IF NOT EXISTS documentos (
 
 
 -- 9) Tabla de Activos (números de bus y sus datos)
-ALTER TABLE activos
-  MODIFY COLUMN ano YEAR NULL;
-  
 CREATE TABLE IF NOT EXISTS activos (
   activo               INT           PRIMARY KEY,       -- p.ej. 6750, 6751…
   descripcion          VARCHAR(255)  NOT NULL,            -- “CAMION SAMEX”
@@ -200,12 +215,22 @@ FROM inventario AS i
 JOIN maestro_inventario AS mi
   ON i.maestro_id = mi.id;
 
-
-
-
-
-
-
-
-
-
+CREATE TABLE IF NOT EXISTS movimientos_stock (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  solicitud CHAR(32) NOT NULL UNIQUE,
+  huella CHAR(64) NOT NULL,
+  maestro_id INT NOT NULL,
+  usuario_id INT NOT NULL,
+  tipo ENUM('ENTRADA','SALIDA','TRASLADO','AJUSTE') NOT NULL,
+  origen_id INT NULL,
+  destino_id INT NULL,
+  cantidad INT NOT NULL,
+  costo_unitario DECIMAL(20,2) NOT NULL,
+  motivo VARCHAR(255) NOT NULL,
+  registrado TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (maestro_id) REFERENCES maestro_inventario(id),
+  FOREIGN KEY (usuario_id) REFERENCES users(id),
+  FOREIGN KEY (origen_id) REFERENCES inventario(id),
+  FOREIGN KEY (destino_id) REFERENCES inventario(id),
+  INDEX (maestro_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,44 +1,23 @@
 <?php
-// includes/rut_validator.php
-
-/**
- * Elimina puntos, guiones u otros caracteres y devuelve el RUT en
- * mayúsculas. Útil para almacenar el valor siempre con el mismo
- * formato. Ej: "12.345.678-k" → "12345678K".
- */
 function limpiar_rut(string $rut): string {
-    return strtoupper(preg_replace('/[^0-9kK]/', '', $rut));
+    return strtoupper(str_replace(['.', '-'], '', trim($rut)));
 }
 
-/**
- * Devuelve el RUT formateado con puntos y guión.
- */
 function formatear_rut(string $rut): string {
     $rut = limpiar_rut($rut);
     if (strlen($rut) < 2) return $rut;
-    $num = substr($rut, 0, -1);
-    $dv  = substr($rut, -1);
-    $num = number_format(intval($num), 0, '', '.');
-    return $num . '-' . $dv;
+    return number_format((int)substr($rut, 0, -1), 0, '', '.') . '-' . substr($rut, -1);
 }
 
-/**
- * Valida un RUT chileno (con o sin puntos o guión).
- */
 function validar_rut(string $rut): bool {
+    if (!preg_match('/^(?:[0-9]{1,8}|[0-9]{1,2}(?:\.[0-9]{3}){1,2})-?[0-9kK]$/D', trim($rut))) return false;
     $rut = limpiar_rut($rut);
-    if (strlen($rut) < 2) return false;
-    $dv = substr($rut, -1);
-    $num = substr($rut, 0, -1);
-    $reversed = strrev($num);
-    $factor = 2;
-    $sum = 0;
-    for ($i = 0; $i < strlen($reversed); $i++) {
-        $sum += intval($reversed[$i]) * $factor;
-        $factor = ($factor == 7) ? 2 : $factor + 1;
+    $numero = substr($rut, 0, -1);
+    if ((int)$numero === 0) return false;
+    $suma = 0;
+    foreach (str_split(strrev($numero)) as $i => $digito) {
+        $suma += (int)$digito * (2 + $i % 6);
     }
-    $rest = 11 - ($sum % 11);
-    $dv_calc = $rest == 11 ? '0' : ($rest == 10 ? 'K' : (string)$rest);
-    return strtoupper($dv_calc) === $dv;
+    $dv = (11 - $suma % 11) % 11;
+    return substr($rut, -1) === ($dv === 10 ? 'K' : (string)$dv);
 }
-?>

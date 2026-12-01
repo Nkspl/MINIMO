@@ -1,0 +1,5 @@
+Options -Indexes
+<FilesMatch "^(schema\.sql|README\.md|router\.php)$">
+  Require all denied
+</FilesMatch>
+RedirectMatch 403 "(?i)(^|/)(\.git|includes|bin|tests|uploads)(/|$)"

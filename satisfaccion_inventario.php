@@ -1,7 +1,7 @@
 <?php
 // satisfaccion_inventario.php
 require_once __DIR__ . '/includes/auth.php';
-require_login();
+exigir_permiso('satisfaccion');
 require_once __DIR__ . '/includes/db.php';
 
 // 1) Campos de filtro
@@ -25,17 +25,29 @@ $filters = [
     'diferencia_cant'
 ];
 
-// 2) Construcción dinámica del WHERE … LIKE ?
+$enteros = ['ot','activo_solicitado','asset_destino','cantidad_solicitada','cantidad_entregada','diferencia_cant'];
+$costos = ['costo_unitario','costo_total_entregado'];
+$errorFiltro = '';
 $conditions = [];
 $params     = [];
-$types      = '';
 
 if (!isset($_GET['show_all'])) {
     foreach ($filters as $f) {
-        if (!empty($_GET[$f])) {
+        $valor = trim($_GET[$f] ?? '');
+        if ($valor === '') continue;
+        $entero = in_array($f, $enteros, true);
+        $costo = in_array($f, $costos, true);
+        if ($entero || $costo) {
+            $patron = $entero ? '/^[+-]?[0-9]{1,19}$/D' : '/^[+-]?[0-9]{1,18}(?:[.,][0-9]{1,2})?$/D';
+            if (!preg_match($patron, $valor)) {
+                $errorFiltro = 'Revisa el valor de ' . str_replace('_', ' ', $f) . '.';
+                break;
+            }
+            $conditions[] = $entero ? "$f = CAST(? AS DECIMAL(19,0))" : "$f = CAST(? AS DECIMAL(20,2))";
+            $params[] = str_replace(',', '.', $valor);
+        } else {
             $conditions[] = "$f LIKE ?";
-            $params[]     = '%' . trim($_GET[$f]) . '%';
-            $types       .= 's';
+            $params[] = '%' . $valor . '%';
         }
     }
 }
@@ -47,17 +59,11 @@ if ($conditions) {
 }
 $sql .= ' ORDER BY ot DESC';
 
-$stmt = $conn->prepare($sql);
-if ($conditions) {
-    $stmt->bind_param($types, ...$params);
-}
-$stmt->execute();
-$res = $stmt->get_result();
-
-// 4) Volcar resultados
-$rows = [];
-while ($r = $res->fetch_assoc()) {
-    $rows[] = $r;
+$res = null;
+if ($errorFiltro === '') {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute($params);
+    $res = $stmt->get_result();
 }
 ?>
 <!DOCTYPE html>
@@ -83,13 +89,14 @@ while ($r = $res->fetch_assoc()) {
           <input
             type="text"
             name="<?= htmlspecialchars($f) ?>"
-            value="<?= htmlspecialchars($_GET[$f] ?? '') ?>"
+            value="<?= h(isset($_GET['show_all']) ? '' : ($_GET[$f] ?? '')) ?>"
           >
         </label>
       <?php endforeach; ?>
       <button type="submit">Filtrar</button>
-      <button type="submit" name="show_all">Mostrar Todo</button>
+      <a href="satisfaccion_inventario.php">Mostrar todo</a>
     </form>
+    <?php if ($errorFiltro !== ''): ?><p role="alert"><?= h($errorFiltro) ?></p><?php endif; ?>
 
     <!-- Línea separadora -->
     <div class="sat-separator"></div>
@@ -105,27 +112,27 @@ while ($r = $res->fetch_assoc()) {
           </tr>
         </thead>
         <tbody>
-          <?php if (empty($rows)): ?>
+          <?php if (!$res || !$res->num_rows): ?>
             <tr>
               <td colspan="<?= count($filters) ?>">No se encontraron registros.</td>
             </tr>
           <?php else: ?>
-            <?php foreach ($rows as $row): ?>
+            <?php while ($row = $res->fetch_assoc()): ?>
               <tr>
                 <?php foreach ($filters as $f): ?>
                   <td>
                     <?php
                       $val = $row[$f];
                       if (in_array($f, ['costo_unitario','costo_total_entregado'])) {
-                        echo number_format($val, 2);
+                        echo ($val === null ? '' : number_format($val, 2));
                       } else {
-                        echo htmlspecialchars($val);
+                        echo h($val);
                       }
                     ?>
                   </td>
                 <?php endforeach; ?>
               </tr>
-            <?php endforeach; ?>
+            <?php endwhile; ?>
           <?php endif; ?>
         </tbody>
       </table>

@@ -1,7 +1,7 @@
 <?php
 // activos.php
 require_once __DIR__ . '/includes/auth.php';
-require_login();
+exigir_permiso('activos');
 require_once __DIR__ . '/includes/db.php';
 
 // Defino los campos por los que se puede filtrar
@@ -12,8 +12,8 @@ $params     = [];
 $types      = '';
 
 // 1) Construyo dinámicamente el WHERE
-foreach ($afields as $field) {
-    if (!empty($_GET[$field])) {
+foreach (isset($_GET['show_all']) ? [] : $afields as $field) {
+    if (trim($_GET[$field] ?? '') !== '') {
         $conditions[] = "$field LIKE ?";
         $params[]     = '%' . trim($_GET[$field]) . '%';
         $types       .= 's';
@@ -55,13 +55,13 @@ $result = $stmt->get_result();
           <input
             type="text"
             name="<?= htmlspecialchars($field)?>"
-            value="<?= htmlspecialchars($_GET[$field] ?? '') ?>"
+            value="<?= h(isset($_GET['show_all']) ? '' : ($_GET[$field] ?? '')) ?>"
           >
         </label>
       <?php endforeach; ?>
 
       <button type="submit">Buscar</button>
-      <button type="submit" name="show_all">Mostrar Todo</button>
+      <a href="activos.php">Mostrar todo</a>
     </form>
 
     <div class="table-responsive">
@@ -78,15 +78,16 @@ $result = $stmt->get_result();
           </tr>
         </thead>
         <tbody>
+          <?php if (!$result->num_rows): ?><tr><td colspan="7">No se encontraron activos.</td></tr><?php endif; ?>
           <?php while ($row = $result->fetch_assoc()): ?>
             <tr>
-              <td><?= htmlspecialchars($row['activo']) ?></td>
-              <td><?= htmlspecialchars($row['descripcion']) ?></td>
-              <td><?= htmlspecialchars($row['alias']) ?></td>
-              <td><?= htmlspecialchars($row['ano']) ?></td>
-              <td><?= htmlspecialchars($row['fabricante']) ?></td>
-              <td><?= htmlspecialchars($row['modelo']) ?></td>
-              <td><?= htmlspecialchars($row['planta']) ?></td>
+              <td><?= h($row['activo']) ?></td>
+              <td><?= h($row['descripcion']) ?></td>
+              <td><?= h($row['alias']) ?></td>
+              <td><?= h($row['ano']) ?></td>
+              <td><?= h($row['fabricante']) ?></td>
+              <td><?= h($row['modelo']) ?></td>
+              <td><?= h($row['planta']) ?></td>
             </tr>
           <?php endwhile; ?>
         </tbody>

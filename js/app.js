@@ -1,28 +1,27 @@
-// js/app.js
-
-// Valida formato de RUT en el login
-function validarLogin() {
-  const rut = document.getElementById('rut').value;
-  const regex = /^\d{1,3}(?:\.\d{3})*-?[0-9Kk]$/;
-  const errorEl = document.getElementById('rut-error');
-  if (!regex.test(rut)) {
-    errorEl.innerText = 'Formato de RUT inválido';
-    return false;
-  }
-  errorEl.innerText = '';
-  return true;
-}
-
-// Alterna visibilidad del sidebar
 function toggleSidebar() {
-  document.getElementById('sidebar').classList.toggle('collapsed');
+  const menu = document.getElementById('sidebar');
+  const cerrado = menu.classList.toggle('collapsed');
+  document.getElementById('menu-btn').setAttribute('aria-expanded', String(!cerrado));
 }
 
-// Placeholder: función para cargar media en modal
-function loadMedia(maestroId) {
-  // Aquí iría AJAX para traer imágenes/videos/documentos
-  alert('Cargar media para ítem ' + maestroId);
-}
+document.addEventListener('DOMContentLoaded', () => {
+  for (const form of document.querySelectorAll('form[enctype="multipart/form-data"]')) {
+    form.addEventListener('formdata', event => {
+      const archivos = Array.from(form.querySelectorAll('input[type="file"]'));
+      const total = archivos.reduce((suma, campo) => suma + campo.files.length, 0);
+      event.formData.set('total_adjuntos', String(total));
+    });
+  }
 
-
-
+  for (const galeria of document.querySelectorAll('[data-galeria]')) {
+    const imagenes = galeria.querySelectorAll('img');
+    let actual = 0;
+    for (const boton of galeria.querySelectorAll('[data-paso]')) {
+      boton.addEventListener('click', () => {
+        imagenes[actual].hidden = true;
+        actual = (actual + Number(boton.dataset.paso) + imagenes.length) % imagenes.length;
+        imagenes[actual].hidden = false;
+      });
+    }
+  }
+});

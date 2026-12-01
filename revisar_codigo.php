@@ -1,134 +1,25 @@
 <?php
-// revisar_codigo.php
-require_once __DIR__ . '/includes/auth.php';
-require_login();
-require_once __DIR__ . '/includes/db.php';
-
-$message = '';
-
-// 1) Load grupo_articulos for the dropdown
-$grupos = [];
-$gRes = $conn->query("SELECT codigo, descripcion FROM grupo_articulos ORDER BY codigo");
-while ($g = $gRes->fetch_assoc()) {
-    $grupos[] = $g;
+require_once __DIR__.'/includes/auth.php';
+require_once __DIR__.'/includes/catalogo.php';
+exigir_permiso('maestro');
+$message = $_SESSION['catalogo_mensaje'] ?? '';
+unset($_SESSION['catalogo_mensaje']);
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verificar_post();
+    try {
+        guardar_codigo($conn, (int)($_POST['update_id'] ?? 0));
+        $_SESSION['catalogo_mensaje'] = 'Registro actualizado exitosamente.';
+        header('Location: revisar_codigo.php?field=parte&search=' . rawurlencode(trim($_POST['parte'])), true, 303);
+        exit;
+    } catch (DomainException $e) {
+        $message = $e->getMessage();
+    }
 }
+$grupos = $conn->query('SELECT codigo,descripcion FROM grupo_articulos ORDER BY codigo')->fetch_all(MYSQLI_ASSOC);
 
-// 2) Handle UPDATE (images/video/docs + fields)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_id'])) {
-    $id              = intval($_POST['update_id']);
-    $parte           = $conn->real_escape_string($_POST['parte']);
-    $descripcion     = $conn->real_escape_string($_POST['descripcion']);
-    $codigo_oem      = $conn->real_escape_string($_POST['codigo_oem']);
-    $grupo_codigo    = intval($_POST['grupo_codigo']);
-    $rotativo        = $_POST['rotativo'];
-    $kit             = $_POST['kit'];
-    $condicion_habil = $_POST['condicion_habil'];
-    $estado          = $_POST['estado'];
-
-    // 2.1) Update maestro_inventario fields
-    $upd = $conn->prepare("
-      UPDATE maestro_inventario
-         SET parte=?, descripcion=?, codigo_oem=?, grupo_codigo=?,
-             rotativo=?, kit=?, condicion_habil=?, estado=?
-       WHERE id=?
-    ");
-    $upd->bind_param(
-      'sssissssi',
-      $parte, $descripcion, $codigo_oem, $grupo_codigo,
-      $rotativo, $kit, $condicion_habil, $estado, $id
-    );
-    $upd->execute();
-
-    // 2.2) IMAGES
-    //  - delete marked
-    if (!empty($_POST['delete_image'])) {
-        $delImg = $conn->prepare("DELETE FROM imagenes WHERE id=? AND maestro_id=?");
-        foreach ($_POST['delete_image'] as $imgId) {
-            $imgId = intval($imgId);
-            $delImg->bind_param('ii', $imgId, $id);
-            $delImg->execute();
-        }
-    }
-    //  - upload up to 5
-    $cntR = $conn->prepare("SELECT COUNT(*) AS cnt FROM imagenes WHERE maestro_id=?");
-    $cntR->bind_param('i', $id);
-    $cntR->execute();
-    $cntR = $cntR->get_result()->fetch_assoc()['cnt'];
-    $toUpload = max(0, 5 - $cntR);
-    if ($toUpload > 0 && isset($_FILES['imagenes'])) {
-        if (!is_dir('uploads/images')) mkdir('uploads/images', 0777, true);
-        $imgs = $_FILES['imagenes'];
-        for ($i=0; $i<count($imgs['name']) && $toUpload>0; $i++) {
-            if ($imgs['error'][$i]===UPLOAD_ERR_OK) {
-                $fn = time() . '_' . basename($imgs['name'][$i]);
-                move_uploaded_file($imgs['tmp_name'][$i], "uploads/images/$fn");
-                $ins = $conn->prepare("INSERT INTO imagenes(maestro_id,ruta_imagen) VALUES(?,?)");
-                $ins->bind_param('is',$id,$fn);
-                $ins->execute();
-                $toUpload--;
-            }
-        }
-    }
-
-    // 2.3) VIDEO
-    if (!empty($_POST['delete_video'])) {
-        $conn->query("DELETE FROM videos WHERE maestro_id=$id");
-    }
-    if (isset($_FILES['video']) && $_FILES['video']['error']===UPLOAD_ERR_OK) {
-        if (!is_dir('uploads/videos')) mkdir('uploads/videos', 0777, true);
-        $vf = time() . '_' . basename($_FILES['video']['name']);
-        move_uploaded_file($_FILES['video']['tmp_name'], "uploads/videos/$vf");
-        $conn->query("DELETE FROM videos WHERE maestro_id=$id");
-        $insV = $conn->prepare("INSERT INTO videos(maestro_id,ruta_video) VALUES(?,?)");
-        $insV->bind_param('is',$id,$vf);
-        $insV->execute();
-    }
-
-    // 2.4) DOCUMENTS
-    //  - load current docs (so they show in the panel)
-    $docStmt = $conn->prepare("SELECT id, ruta_documento, tipo FROM documentos WHERE maestro_id=?");
-    $docStmt->bind_param('i', $id);
-    $docStmt->execute();
-    $docRes = $docStmt->get_result();
-
-    //  - delete marked
-    if (!empty($_POST['delete_doc'])) {
-        $delDoc = $conn->prepare("
-          DELETE FROM documentos 
-           WHERE id=? AND maestro_id=?
-        ");
-        foreach ($_POST['delete_doc'] as $docId) {
-            $docId = intval($docId);
-            $delDoc->bind_param('ii', $docId, $id);
-            $delDoc->execute();
-        }
-    }
-    //  - upload new
-    if (!empty($_FILES['documentos']['name'][0])) {
-        if (!is_dir('uploads/documents')) mkdir('uploads/documents', 0777, true);
-        $docs = $_FILES['documentos'];
-        for ($i=0; $i<count($docs['name']); $i++) {
-            if ($docs['error'][$i]===UPLOAD_ERR_OK) {
-                $fn = time() . '_' . basename($docs['name'][$i]);
-                move_uploaded_file($docs['tmp_name'][$i], "uploads/documents/$fn");
-                $ext = pathinfo($fn,PATHINFO_EXTENSION);
-                $insD = $conn->prepare("
-                  INSERT INTO documentos(maestro_id,ruta_documento,tipo)
-                  VALUES(?,?,?)
-                ");
-                $insD->bind_param('iss',$id,$fn,$ext);
-                $insD->execute();
-            }
-        }
-    }
-
-    $message = 'Registro actualizado exitosamente.';
-}
-
-// 3) Handle SEARCH (GET)
 $search  = $_GET['search']  ?? '';
-$field   = in_array($_GET['field'] ?? 'parte',['parte','descripcion','codigo_oem'])
-           ? $_GET['field'] : 'parte';
+$field = $_GET['field'] ?? 'parte';
+if (!in_array($field,['parte','descripcion','codigo_oem'],true)) $field = 'parte';
 $showAll = isset($_GET['show_all']);
 $doSearch= $showAll || trim($search)!=='' ;
 if ($doSearch) {
@@ -150,6 +41,7 @@ if ($doSearch) {
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Revisar y Editar Códigos - MINIMO</title>
   <link rel="stylesheet" href="css/style.css">
   <script src="js/app.js" defer></script>
@@ -159,7 +51,7 @@ if ($doSearch) {
   <main class="content">
     <h2>Revisar y Editar Códigos</h2>
     <?php if ($message): ?>
-      <p class="field-error"><?= $message ?></p>
+      <p role="status"><?= h($message) ?></p>
     <?php endif; ?>
 
     <!-- Search form -->
@@ -190,9 +82,9 @@ if ($doSearch) {
         <?php while($row = $res->fetch_assoc()): ?>
           <tr>
             <td><?= $row['id'] ?></td>
-            <td><?= htmlspecialchars($row['parte']) ?></td>
-            <td><?= htmlspecialchars($row['descripcion']) ?></td>
-            <td><?= htmlspecialchars($row['codigo_oem']) ?></td>
+            <td><?= h($row['parte']) ?></td>
+            <td><?= h($row['descripcion']) ?></td>
+            <td><?= h($row['codigo_oem']) ?></td>
             <td>
               <button 
                 onclick="document.getElementById('edit-<?= $row['id'] ?>').style.display='table-row'">
@@ -204,20 +96,21 @@ if ($doSearch) {
           <tr id="edit-<?= $row['id'] ?>" style="display:none;">
             <td colspan="5">
               <form method="POST" enctype="multipart/form-data">
+        <?= csrf_campo() ?>
                 <input type="hidden" name="update_id" value="<?= $row['id'] ?>">
 
                 <!-- Basic fields -->
                 <label>Parte:
                   <input type="text" name="parte" 
-                         value="<?= htmlspecialchars($row['parte']) ?>" required>
+                         value="<?= h($row['parte']) ?>" required>
                 </label>
                 <label>Descripción:
                   <input type="text" name="descripcion" 
-                         value="<?= htmlspecialchars($row['descripcion']) ?>" required>
+                         value="<?= h($row['descripcion']) ?>" required>
                 </label>
                 <label>OEM:
                   <input type="text" name="codigo_oem" 
-                         value="<?= htmlspecialchars($row['codigo_oem']) ?>">
+                         value="<?= h($row['codigo_oem']) ?>">
                 </label>
                 <label>Grupo Código:
                   <select name="grupo_codigo" required>
@@ -266,7 +159,7 @@ if ($doSearch) {
                   <legend>Imágenes actuales (marcar para eliminar)</legend>
                   <?php while($img=$imgRs->fetch_assoc()): ?>
                     <div style="display:inline-block; text-align:center; margin:0.5rem;">
-                      <img src="uploads/images/<?= htmlspecialchars($img['ruta_imagen']) ?>"
+                      <img src="adjunto.php?tipo=imagen&amp;id=<?= (int)$img['id'] ?>"
                            style="max-width:100px; display:block; margin-bottom:0.3rem;">
                       <label>
                         <input type="checkbox" name="delete_image[]" 
@@ -278,13 +171,13 @@ if ($doSearch) {
                 </fieldset>
 
                 <label>Agregar imágenes (hasta completar 5):
-                  <input type="file" name="imagenes[]" accept="image/*" multiple>
+                  <input type="file" name="imagenes[]" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
                 </label>
 
                 <!-- Current video -->
                 <?php
                   $vidSt = $conn->prepare(
-                    "SELECT ruta_video FROM videos WHERE maestro_id=? LIMIT 1"
+                    "SELECT id,ruta_video FROM videos WHERE maestro_id=? LIMIT 1"
                   );
                   $vidSt->bind_param('i',$row['id']);
                   $vidSt->execute();
@@ -294,7 +187,7 @@ if ($doSearch) {
                   <fieldset>
                     <legend>Video actual</legend>
                     <video width="200" controls>
-                      <source src="uploads/videos/<?= htmlspecialchars($vidRes['ruta_video']) ?>" 
+                      <source src="adjunto.php?tipo=video&amp;id=<?= (int)$vidRes['id'] ?>"
                               type="video/mp4">
                     </video>
                     <label>
@@ -305,7 +198,7 @@ if ($doSearch) {
                 <?php endif; ?>
 
                 <label>Subir nuevo video (reemplaza):
-                  <input type="file" name="video" accept="video/*">
+                  <input type="file" name="video" accept="video/mp4">
                 </label>
 
                 <!-- Current documents -->
@@ -323,9 +216,9 @@ if ($doSearch) {
                   <legend>Documentos actuales (marcar para eliminar)</legend>
                   <?php while($doc=$docRs->fetch_assoc()): ?>
                     <div style="margin:0.5rem 0;">
-                      <a href="uploads/documents/<?=htmlspecialchars($doc['ruta_documento'])?>" 
+                      <a href="adjunto.php?tipo=documento&amp;id=<?= (int)$doc['id'] ?>"
                          target="_blank">
-                        <?= htmlspecialchars($doc['ruta_documento']) ?>
+                        <?= h(preg_replace('/^[a-f0-9]{32}_/', '', $doc['ruta_documento'])) ?>
                       </a>
                       <label style="margin-left:1rem;">
                         <input type="checkbox" name="delete_doc[]" 

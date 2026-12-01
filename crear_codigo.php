@@ -1,66 +1,27 @@
 <?php
-// crear_codigo.php
-require_once __DIR__ . '/includes/auth.php';
-require_login();
-require_once __DIR__ . '/includes/db.php';
-
-$message = '';
-
-// 1) Obtengo todos los grupos para el <select>
-$grupos = $conn->query("SELECT codigo, descripcion FROM grupo_articulos ORDER BY codigo");
-
+require_once __DIR__.'/includes/auth.php';
+require_once __DIR__.'/includes/catalogo.php';
+exigir_permiso('maestro');
+$message = $_SESSION['catalogo_mensaje'] ?? '';
+unset($_SESSION['catalogo_mensaje']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // 2) Recoger y sanitizar datos
-    $parte       = $conn->real_escape_string($_POST['parte']);
-    $descripcion = $conn->real_escape_string($_POST['descripcion']);
-    $oem         = $conn->real_escape_string($_POST['codigo_oem']);
-    $grupo       = intval($_POST['grupo_codigo']);
-    $rotativo    = $_POST['rotativo'];
-    $kit         = $_POST['kit'];
-    $cond_habil  = $_POST['condicion_habil'];
-    $estado      = $_POST['estado'];
-
-    // 3) Verifico que el grupo exista
-    $chk = $conn->prepare("SELECT 1 FROM grupo_articulos WHERE codigo = ?");
-    $chk->bind_param('i', $grupo);
-    $chk->execute();
-    $resChk = $chk->get_result();
-    if ($resChk->num_rows === 0) {
-        $message = "Error: el Grupo Código <strong>$grupo</strong> no existe.";
-    } else {
-        // 4) Inserto en maestro_inventario
-        $stmt = $conn->prepare("
-            INSERT INTO maestro_inventario
-              (parte, descripcion, codigo_oem, grupo_codigo, rotativo, kit, condicion_habil, estado)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $stmt->bind_param(
-            'sssissss',
-            $parte,
-            $descripcion,
-            $oem,
-            $grupo,
-            $rotativo,
-            $kit,
-            $cond_habil,
-            $estado
-        );
-        if (!$stmt->execute()) {
-            die('Error al crear código: ' . $stmt->error);
-        }
-        $mid = $stmt->insert_id;
-
-        // (Aquí iría la subida de imágenes, video y documentos, igual que tenías)
-        // …
-
-        $message = 'Código creado exitosamente.';
+    verificar_post();
+    try {
+        guardar_codigo($conn, null);
+        $_SESSION['catalogo_mensaje'] = 'Código creado exitosamente.';
+        header('Location: revisar_codigo.php?field=parte&search=' . rawurlencode(trim($_POST['parte'])), true, 303);
+        exit;
+    } catch (DomainException $e) {
+        $message = $e->getMessage();
     }
 }
+$grupos = $conn->query('SELECT codigo,descripcion FROM grupo_articulos ORDER BY codigo');
 ?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Crear Código - MINIMO</title>
   <link rel="stylesheet" href="css/style.css">
   <script src="js/app.js" defer></script>
@@ -70,20 +31,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <main class="content">
     <h2>Crear Código</h2>
     <?php if ($message): ?>
-      <p class="field-error"><?= $message ?></p>
+      <p role="status"><?= h($message) ?></p>
     <?php endif; ?>
 
+    <?php if (!$grupos->num_rows): ?><p>Antes de crear repuestos, registra un grupo con el asistente de instalación.</p><?php endif; ?>
     <form method="POST" enctype="multipart/form-data">
+        <?= csrf_campo() ?>
       <label>Parte (código):
-        <input type="text" name="parte" required>
+        <input type="text" name="parte" value="<?= h($_POST['parte'] ?? '') ?>" required>
       </label>
 
       <label>Descripción:
-        <input type="text" name="descripcion" required>
+        <input type="text" name="descripcion" value="<?= h($_POST['descripcion'] ?? '') ?>" required>
       </label>
 
       <label>Código OEM:
-        <input type="text" name="codigo_oem">
+        <input type="text" name="codigo_oem" value="<?= h($_POST['codigo_oem'] ?? '') ?>">
       </label>
 
       <label>Grupo Código:
@@ -127,15 +90,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       </label>
 
       <label>Imágenes (hasta 5):
-        <input type="file" name="imagenes[]" accept="image/*" multiple>
+        <input type="file" name="imagenes[]" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
       </label>
 
       <label>Video (≤2 min):
-        <input type="file" name="video" accept="video/*">
+        <input type="file" name="video" accept="video/mp4">
       </label>
 
       <label>Documentos (PDF/Word):
-        <input type="file" name="documentos" accept=".pdf,.doc,.docx">
+        <input type="file" name="documentos[]" multiple accept=".pdf,.doc,.docx">
       </label>
 
       <button type="submit">Crear</button>

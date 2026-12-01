@@ -1,161 +1,35 @@
 <?php
-// comparar.php
-require_once __DIR__ . '/includes/auth.php';
-require_login();
-require_once __DIR__ . '/includes/db.php';
+require_once __DIR__.'/includes/auth.php';
+require_once __DIR__.'/includes/adjuntos.php';
+exigir_permiso('comparar');
 
-$a1 = trim($_GET['a1'] ?? '');
-$a2 = trim($_GET['a2'] ?? '');
-
-function fetchItem($conn, $term) {
-    if ($term === '') return null;
-    $stmt = $conn->prepare("
-      SELECT * FROM maestro_inventario
-       WHERE parte LIKE ? OR descripcion LIKE ? OR codigo_oem LIKE ?
-       LIMIT 1
-    ");
-    $like = "%{$term}%";
-    $stmt->bind_param('sss',$like,$like,$like);
-    $stmt->execute();
-    $mi = $stmt->get_result()->fetch_assoc();
-    if (!$mi) return null;
-    $id = $mi['id'];
-    // imágenes
-    $imgs = [];
-    $st = $conn->prepare("SELECT ruta_imagen FROM imagenes WHERE maestro_id=?");
-    $st->bind_param('i',$id); $st->execute();
-    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
-      $imgs[] = $r['ruta_imagen'];
-    }
-    // documentos
-    $docs = [];
-    $st = $conn->prepare("SELECT ruta_documento FROM documentos WHERE maestro_id=?");
-    $st->bind_param('i',$id); $st->execute();
-    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
-      $docs[] = $r['ruta_documento'];
-    }
-    return ['data'=>$mi,'images'=>$imgs,'docs'=>$docs];
+function buscar_partes(mysqli $conn, string $termino): array {
+    if ($termino === '') return [];
+    $st = $conn->prepare('SELECT * FROM maestro_inventario WHERE parte=?');
+    $st->execute([$termino]);
+    $exacta = $st->get_result()->fetch_assoc();
+    if ($exacta) return [$exacta];
+    $patron = '%'.strtr($termino,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+    $st = $conn->prepare("SELECT * FROM maestro_inventario WHERE parte LIKE ? ESCAPE '!' OR descripcion LIKE ? ESCAPE '!' OR codigo_oem LIKE ? ESCAPE '!' ORDER BY (codigo_oem=?) DESC,parte LIMIT 101");
+    $st->execute([$patron,$patron,$patron,$termino]);
+    return $st->get_result()->fetch_all(MYSQLI_ASSOC);
 }
-
-$item1 = fetchItem($conn,$a1);
-$item2 = fetchItem($conn,$a2);
-$doSearch = isset($_GET['a1']) || isset($_GET['a2']);
+$terminos = ['a1'=>trim($_GET['a1'] ?? ''),'a2'=>trim($_GET['a2'] ?? '')];
+$campos = ['parte'=>'Código','descripcion'=>'Descripción','codigo_oem'=>'OEM','grupo_codigo'=>'Grupo','rotativo'=>'Rotativo','kit'=>'Kit','condicion_habil'=>'Condición habilitada','estado'=>'Estado'];
 ?>
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-  <title>Comparar Ítems - MINIMO</title>
-  <link rel="stylesheet" href="css/style.css">
-   <link rel="stylesheet" href="css/comparar.css">
-  <script src="js/app.js" defer></script>
-
-
-  <script>
-    let imgs1 = <?=json_encode($item1['images'] ?? ['placeholder.png'])?>,
-        imgs2 = <?=json_encode($item2['images'] ?? ['placeholder.png'])?>,
-        i1=0,i2=0;
-    function show1(){document.getElementById('img1').src='uploads/images/'+imgs1[i1]}
-    function show2(){document.getElementById('img2').src='uploads/images/'+imgs2[i2]}
-    function nxt1(){i1=(i1+1)%imgs1.length;show1()}
-    function prv1(){i1=(i1-1+imgs1.length)%imgs1.length;show1()}
-    function nxt2(){i2=(i2+1)%imgs2.length;show2()}
-    function prv2(){i2=(i2-1+imgs2.length)%imgs2.length;show2()}
-    window.addEventListener('DOMContentLoaded',()=>{
-      show1();show2();
-      setInterval(nxt1,5000);
-      setInterval(nxt2,5000);
-    });
-  </script>
-</head>
-<body>
-  <?php include __DIR__.'/includes/header.php'; ?>
-
-
-   <h1 class="comp-title">Comparar</h1>
-
-  <form class="comp-search" method="GET">
-    <label for="a1">Codigo 1:</label>
-    <input id="a1" name="a1" value="<?=htmlspecialchars($a1)?>">
-    <label for="a2">Codigo 2:</label>
-    <input id="a2" name="a2" value="<?=htmlspecialchars($a2)?>">
-    <button type="submit">🔍</button>
-  </form>
-
-  <?php if($doSearch): ?>
-  <div class="comp-container">
-
-    <div class="comp-column">
-      <?php if($item1): ?>
-        <div class="inv-carousel">
-          <button id="prev1" onclick="prv1()">‹</button>
-          <img id="img1" src="" alt="">
-          <button id="next1" onclick="nxt1()">›</button>
-        </div>
-        <div class="inv-details">
-          <?php foreach([
-            'Código'=>$item1['data']['parte'],
-            'Descripción'=>$item1['data']['descripcion'],
-            'OEM'=>$item1['data']['codigo_oem'],
-            'Grupo'=>$item1['data']['grupo_codigo'],
-            'Rotativo'=>$item1['data']['rotativo'],
-            'Kit'=>$item1['data']['kit'],
-            'Condición'=>$item1['data']['condicion_habil'],
-            'Estado'=>$item1['data']['estado']
-          ] as $l=>$v): ?>
-            <div class="label"><?=$l?>:</div>
-            <div class="value" title="<?=htmlspecialchars($v)?>"><?=htmlspecialchars($v)?></div>
-          <?php endforeach; ?>
-          <div class="label">Documento:</div>
-          <div class="value">
-            <?php foreach($item1['docs'] as $doc): ?>
-              <a href="uploads/documents/<?=htmlspecialchars($doc)?>" target="_blank">
-                <?=htmlspecialchars($doc)?>
-              </a><br>
-            <?php endforeach; ?>
-          </div>
-        </div>
-      <?php else: ?>
-        <p>No se encontró Ítem 1.</p>
-      <?php endif; ?>
-    </div>
-
-    <div class="comp-column">
-      <?php if($item2): ?>
-        <div class="inv-carousel">
-          <button id="prev2" onclick="prv2()">‹</button>
-          <img id="img2" src="" alt="">
-          <button id="next2" onclick="nxt2()">›</button>
-        </div>
-        <div class="inv-details">
-          <?php foreach([
-            'Código'=>$item2['data']['parte'],
-            'Descripción'=>$item2['data']['descripcion'],
-            'OEM'=>$item2['data']['codigo_oem'],
-            'Grupo'=>$item2['data']['grupo_codigo'],
-            'Rotativo'=>$item2['data']['rotativo'],
-            'Kit'=>$item2['data']['kit'],
-            'Condición'=>$item2['data']['condicion_habil'],
-            'Estado'=>$item2['data']['estado']
-          ] as $l=>$v): ?>
-            <div class="label"><?=$l?>:</div>
-            <div class="value" title="<?=htmlspecialchars($v)?>"><?=htmlspecialchars($v)?></div>
-          <?php endforeach; ?>
-          <div class="label">Documento:</div>
-          <div class="value">
-            <?php foreach($item2['docs'] as $doc): ?>
-              <a href="uploads/documents/<?=htmlspecialchars($doc)?>" target="_blank">
-                <?=htmlspecialchars($doc)?>
-              </a><br>
-            <?php endforeach; ?>
-          </div>
-        </div>
-      <?php else: ?>
-        <p>No se encontró Ítem 2.</p>
-      <?php endif; ?>
-    </div>
-
-  </div>
-  <?php endif; ?>
-</body>
-</html>
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparar repuestos - MINIMO</title><link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/comparar.css">
+<script src="js/app.js" defer></script></head><body><?php require __DIR__.'/includes/header.php'; ?>
+<main class="content"><h1>Comparar repuestos</h1><form class="comp-search" method="get">
+<?php foreach ($terminos as $k=>$valor): ?><label>Repuesto <?= substr($k,1) ?> <input name="<?= $k ?>" value="<?= h($valor) ?>" placeholder="Código, descripción u OEM"></label><?php endforeach; ?>
+<button>Comparar</button></form>
+<?php if (isset($_GET['a1']) || isset($_GET['a2'])): ?><div class="comp-container">
+<?php foreach ($terminos as $k=>$valor): $items=buscar_partes($conn,$valor); ?><section class="comp-column"><h2>Repuesto <?= substr($k,1) ?></h2>
+<?php if (!$items): ?><p><?= $valor === '' ? 'Introduce un término de búsqueda.' : 'Sin coincidencias.' ?></p>
+<?php elseif (count($items)>1): ?><p>Selecciona el repuesto que deseas comparar.</p>
+<?php if (count($items)>100): ?><p>Primeras 100 coincidencias. Precisa el término para ver otras.</p><?php endif; ?>
+<ul><?php foreach (array_slice($items,0,100) as $c): ?><li><a href="?<?= h(http_build_query(array_merge($terminos,[$k=>$c['parte']]))) ?>"><?= h($c['parte'].' · '.$c['descripcion'].' · '.$c['codigo_oem']) ?></a></li><?php endforeach; ?></ul>
+<?php else: $item=$items[0]; galeria(medios_de($conn,'imagen',$item['id'])); ?>
+<dl class="inv-details"><?php foreach ($campos as $col=>$etiqueta): ?><dt class="label"><?= $etiqueta ?></dt><dd class="value"><?= h($item[$col]) ?></dd><?php endforeach; ?></dl>
+<?php foreach (medios_de($conn,'documento',$item['id']) as $doc): ?><p><a href="adjunto.php?tipo=documento&amp;id=<?= (int)$doc['id'] ?>"><?= h(preg_replace('/^[a-f0-9]{32}_/','',$doc['nombre'])) ?></a></p><?php endforeach; ?>
+<?php endif; ?></section><?php endforeach; ?></div><?php endif; ?></main></body></html>

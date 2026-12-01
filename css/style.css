@@ -475,7 +475,14 @@ display: grid;
 #desc { width: 440px; }     /* un poco más largo */
 #oem { width: 280px; }      /* mediano */
 
-
-
-
-
+.galeria img { display: block; max-width: min(100%, 340px); max-height: 240px; object-fit: contain; }
+.galeria img[hidden] { display: none; }
+.galeria button { margin-top: .5rem; }
+.movement-form { display: grid; gap: .75rem; max-width: 42rem; }
+.movement-form label { display: grid; gap: .25rem; }
+.movement-form fieldset { display: grid; gap: .5rem; }
+.sidebar { z-index: 100; }
+.sidebar.collapsed { visibility: hidden; }
+.inv-search { flex-wrap: wrap; }
+.inv-search input { max-width: 100%; box-sizing: border-box; }
+.comp-column .inv-details .value { white-space: normal; overflow-wrap: anywhere; }
